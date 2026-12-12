@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/cover.svg" width="100%" alt="GroupSentry 群哨兵 · 面向 Agent 的只读群通知工具">
+  <a href="AGENTS.md" title="GroupSentry 安装与调用指南"><img src="docs/cover.svg" width="100%" alt="GroupSentry 群哨兵 · 面向 Agent 的只读群通知工具"></a>
 </p>
 
 <p align="center">
@@ -19,6 +19,20 @@
 
 **GroupSentry 让 Agent 通过 MCP 只读查询 QQ 群通知。** 它通过 OneBot v11 接收白名单群消息，在本机筛选、合并和脱敏。每项通知都附带来源和命中原因，方便你回到原群核对。
 
+## 让 Agent 帮你安装
+
+把这一行发给能操作你电脑的 AI 编程助手即可。
+
+```text
+帮我安装并接入 https://github.com/jiangquiyue-byte/group-sentry
+```
+
+需要登录时，用手机 QQ 扫描电脑上协议端显示的二维码，再选定允许读取的群。没有 OneBot v11 协议端也能先试用演示。
+
+> **给安装助手**　用户要求安装时，先读仓库根目录的 [AGENTS.md](AGENTS.md)（[纯文本直达](https://raw.githubusercontent.com/jiangquiyue-byte/group-sentry/main/AGENTS.md)）。网页读不到时，按下方命令克隆仓库，在本地打开该文件。先跑演示，再按宿主配置接入，最后验证真实数据源和采集状态。扫码由用户在本机完成，勿索取二维码或凭据。
+
+## 使用示例
+
 > **你问**　上一期有哪些通知需要我留意？相同的合并，标明来自哪些群。
 
 下面是自带演示的结果。7 条虚构事件中有 3 条命中规则，合并后剩下 **2 项通知**。
@@ -30,21 +44,6 @@
 
 同一条报名通知在两个群出现，只显示一次。如果有人改了截止时间再发，新版本会单独保留。
 
-## 让 Agent 帮你安装
-
-把下面这段话复制给能在你电脑上运行命令的 AI 编程助手。即使它不会自动读取 [AGENTS.md](AGENTS.md)，也能按链接找到步骤。
-
-```text
-请在本机安装并接入 https://github.com/jiangquiyue-byte/group-sentry 。
-先阅读仓库根目录的 AGENTS.md，按它完成离线演示和本机自检。
-优先复用已有 OneBot v11 协议端，需要登录时打开本机扫码界面，等我用手机 QQ 确认。
-只接入我指定的群。不要索取二维码、密码或令牌，不要覆盖现有配置。
-按当前宿主的格式注册只读 MCP，无法注册时使用本地命令行查询。
-实际检查数据源、采集状态和本期通知数量，告诉我哪些步骤已验证，哪些还需我操作。
-```
-
-**扫码由你在手机上完成。** 如果没有协议端，可以先体验演示。仅支持远程调用的聊天客户端无法直接访问电脑上的 QQ 和数据库。
-
 ## 快速开始
 
 准备 Git、Node.js **22.13+** 和 npm。先用内存数据库跑通演示，无需登录 QQ、配置令牌或启动采集器。
@@ -55,9 +54,10 @@ cd group-sentry
 npm ci
 npm run build
 npm run dry-run
+npm run --silent mcp:check -- --demo
 ```
 
-看到上面两项通知就说明演示成功。Node.js 22 可能会额外显示 SQLite 实验性功能提示。
+自检返回 `demo: true` 和 `total: 2` 表示演示正常。接入自己的群后，去掉 `-- --demo` 再检查，确认 `demo: false` 和采集状态。Node.js 22 可能会额外显示 SQLite 实验性功能提示。
 
 ## 接入 Agent
 
