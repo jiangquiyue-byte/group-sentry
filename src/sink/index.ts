@@ -7,10 +7,24 @@ import { DeliveryError, destination, type Channel, type Request } from './channe
 
 type Receipt = { channel: Channel; state: 'sent' | 'skipped' | 'failed' | 'unknown'; detail: string };
 
-function client(transport: typeof fetch, signal?: AbortSignal): Request {
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+function fingerprints(digest: Digest) {
+  // 同一秒不同候选在掩码后可能变成相同文本。保留其出现次数，避免漏掉其中一条。
+  const seen = new Map<string, number>();
+  return digest.entries.map(entry => {
+    const id = hash([entry.time, entry.text]);
+    const ordinal = seen.get(id) ?? 0;
+    seen.set(id, ordinal + 1);
+    return hash([id, ordinal]);
+  });
+}
+
+function client(transport: typeof fetch, current: () => boolean, signal?: AbortSignal): Request {
   return async (url, method, headers, body) => {
     for (let attempt = 1; ; attempt++) {
       signal?.throwIfAborted();
+      if (!current()) throw new DeliveryError('配置已变更或不可读，已取消投递');
       const timeout = AbortSignal.timeout(10000);
       const response = await transport(url, {
         method, headers: { ...headers, 'Content-Type':'application/json' },
@@ -36,31 +50,37 @@ function client(transport: typeof fetch, signal?: AbortSignal): Request {
 }
 
 export async function deliver(config: Config, store: Store, digest: Digest,
-  signal?: AbortSignal, transport: typeof fetch = fetch): Promise<Receipt[]> {
+  signal?: AbortSignal, transport: typeof fetch = fetch, current: () => boolean = () => true): Promise<Receipt[]> {
   const channels = (Object.keys(config.sink) as Channel[]).filter(name => config.sink[name].enabled);
   const shared = forSharing(digest);
+  const ids = fingerprints(shared);
   return Promise.all(channels.map(async (channel): Promise<Receipt> => {
     if (!config.filter.enabled) return {channel, state:'failed', detail:'内容过滤已关闭，禁止投递'};
     if (!shared.entries.length) return {channel, state:'skipped', detail:'没有候选'};
     let claimed = '';
     try {
-      const target = destination(channel, config.sink, shared);
-      const key = createHash('sha256').update(JSON.stringify([
-        channel, target.target, digest.window.start, digest.window.end
-      ])).digest('hex');
-      const state = store.claimDelivery(key);
-      if (state === 'sent') return {channel, state:'skipped', detail:'本期已投递'};
-      if (state === 'pending') return {channel, state:'unknown', detail:'上次投递尚未确认，已阻止重复发送'};
+      const target = destination(channel, config.sink, shared.window);
+      const key = hash([channel, target.target, digest.window.start, digest.window.end]);
+      const claim = store.claimDelivery(key, ids);
+      if (claim.state === 'sent') return {channel, state:'skipped', detail:'本期已投递'};
+      if (claim.state === 'legacy') return {channel, state:'skipped', detail:'旧版已投递，无法逐条核对，请检查本期是否有迟到消息'};
+      if (claim.state === 'pending') return {channel, state:'unknown', detail:'上次投递尚未确认，已阻止重复发送'};
       claimed = key;
-      await target.send(client(transport, signal), key);
-      store.finishDelivery(key, true);
-      return {channel, state:'sent', detail:'已投递'};
+      const missing = new Set(claim.missing);
+      const entries = shared.entries.filter((_, index) => missing.has(ids[index]!));
+      const batch = claim.supplement
+        ? { window: shared.window, entries, hits: entries.reduce((sum, item) => sum + item.count, 0), supplement:true }
+        : shared;
+      const requestId = claim.supplement ? hash([key, claim.missing]) : key;
+      await target.send(client(transport, current, signal), requestId, batch);
+      store.finishDelivery(key, claim.missing);
+      return {channel, state:'sent', detail:claim.supplement ? '已补发 ' + entries.length + ' 项' : '已投递'};
     } catch (error) {
       if (claimed && !(error instanceof DeliveryError)) {
         return {channel, state:'unknown', detail:'投递结果不确定，请核对目标后再处理'};
       }
       if (claimed) {
-        try { store.finishDelivery(claimed, false); }
+        try { store.finishDelivery(claimed, []); }
         catch { return {channel, state:'unknown', detail:'无法更新投递记录'}; }
       }
       return {channel, state:'failed', detail:error instanceof DeliveryError ? error.message : '渠道配置或数据库不可用'};

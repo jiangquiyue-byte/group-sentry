@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
@@ -59,7 +60,7 @@ export function parseConfig(source: string): Config {
   return result.data;
 }
 
-export async function loadConfig(file = 'config.yaml'): Promise<Config> {
+export async function loadConfigSnapshot(file = 'config.yaml') {
   let source: string;
   try {
     source = await readFile(file, 'utf8');
@@ -71,5 +72,14 @@ export async function loadConfig(file = 'config.yaml'): Promise<Config> {
   }
   const config = parseConfig(source);
   if (config.store.path !== ':memory:') config.store.path = resolve(dirname(file), config.store.path);
-  return config;
+  // 常驻进程不能沿用已撤销的白名单或目标。相同路径被原子替换时也要识别。
+  const current = () => {
+    try { return readFileSync(file, 'utf8') === source; }
+    catch { return false; }
+  };
+  return { config, current };
+}
+
+export async function loadConfig(file = 'config.yaml'): Promise<Config> {
+  return (await loadConfigSnapshot(file)).config;
 }

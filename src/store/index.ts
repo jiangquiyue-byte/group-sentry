@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { ConfigError } from '../config/index.js';
 import type { Message } from '../adapter/event.js';
 
 const APP_ID = 0x47534e31; // GSN1，防止把已有的其他数据库当成新项目的消息库
@@ -8,6 +9,7 @@ export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 export class Store {
   private readonly db: DatabaseSync;
+  private ownsCollector = false;
 
   constructor(path: string, readOnly = false) {
     if (!readOnly && path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
@@ -47,37 +49,94 @@ export class Store {
   }
 
   window(start: number, end: number): Message[] {
+    return Array.from(this.messages(start, end));
+  }
+
+  *messages(start: number, end: number): Generator<Message> {
     const rows = this.db.prepare(`SELECT * FROM messages WHERE time >= ? AND time < ?
-      ORDER BY time, rowid`).all(start, end);
-    return rows.map(row => ({
+      ORDER BY time, rowid`).iterate(start, end);
+    for (const row of rows) yield {
       groupId: String(row.groupId), messageId: String(row.messageId), senderId: String(row.senderId),
       time: Number(row.time), body: String(row.body), mentionAll: Boolean(row.mentionAll)
-    }));
+    };
   }
 
   prune(before: number) {
     return this.db.prepare('DELETE FROM messages WHERE time < ?').run(before).changes;
   }
 
-  // 只在显式投递时建表。主键由渠道、目标和时间窗的哈希组成，不记录正文或令牌。
-  claimDelivery(key: string) {
-    this.db.exec(`CREATE TABLE IF NOT EXISTS deliveries (
-      id TEXT PRIMARY KEY, state TEXT NOT NULL, updated INTEGER NOT NULL
-    ) STRICT`);
-    const result = this.db.prepare("INSERT OR IGNORE INTO deliveries VALUES(?, 'pending', ?)")
-      .run(key, nowSeconds());
-    if (result.changes) return 'claimed';
-    return this.db.prepare('SELECT state FROM deliveries WHERE id=?').get(key)?.state === 'sent'
-      ? 'sent' : 'pending';
+  // 短事务只用于领取和确认，网络请求期间不占用写锁。
+  private transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
-  finishDelivery(key: string, success: boolean) {
-    if (success) this.db.prepare("UPDATE deliveries SET state='sent', updated=? WHERE id=?").run(nowSeconds(), key);
-    else this.db.prepare("DELETE FROM deliveries WHERE id=? AND state='pending'").run(key);
+  claimDelivery(key: string, ids: string[]) {
+    return this.transaction(() => {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS deliveries (
+        id TEXT PRIMARY KEY, state TEXT NOT NULL, updated INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS sent_items (
+        delivery TEXT NOT NULL, item TEXT NOT NULL, PRIMARY KEY(delivery, item)
+      ) STRICT;`);
+      const previous = this.db.prepare('SELECT state FROM deliveries WHERE id=?').get(key);
+      if (previous?.state === 'pending') return { state: 'pending' } as const;
+      const sent = new Set(this.db.prepare('SELECT item FROM sent_items WHERE delivery=?').all(key)
+        .map(row => String(row.item)));
+      if (previous && !sent.size) return { state: 'legacy' } as const;
+      const missing = ids.filter(id => !sent.has(id));
+      if (!missing.length) return { state: 'sent' } as const;
+      this.db.prepare("INSERT OR REPLACE INTO deliveries VALUES(?, 'pending', ?)").run(key, nowSeconds());
+      return { state: 'claimed', missing, supplement: sent.size > 0 } as const;
+    });
   }
 
-  beat(connected: boolean, lastFrame: number, now = nowSeconds()) {
-    this.db.prepare('INSERT OR REPLACE INTO health VALUES(1,?,?,?)').run(now, Number(connected), lastFrame);
+  finishDelivery(key: string, confirmed: string[]) {
+    this.transaction(() => {
+      const save = this.db.prepare('INSERT OR IGNORE INTO sent_items VALUES(?,?)');
+      for (const id of confirmed) save.run(key, id);
+      if (this.db.prepare('SELECT 1 FROM sent_items WHERE delivery=? LIMIT 1').get(key)) {
+        this.db.prepare("UPDATE deliveries SET state='sent', updated=? WHERE id=?").run(nowSeconds(), key);
+      } else {
+        this.db.prepare("DELETE FROM deliveries WHERE id=? AND state='pending'").run(key);
+      }
+    });
+  }
+
+  acquireCollector() {
+    this.transaction(() => {
+      this.db.exec('CREATE TABLE IF NOT EXISTS collector_owner(id INTEGER PRIMARY KEY CHECK(id=1), pid INTEGER NOT NULL) STRICT');
+      const owner = this.db.prepare('SELECT pid FROM collector_owner WHERE id=1').get();
+      if (owner) {
+        const pid = Number(owner.pid);
+        let active = true;
+        // 信号 0 只查询进程是否存在，不终止进程。仅接管明确不存在的进程留下的记录。
+        try { process.kill(pid, 0); }
+        catch (error) { active = (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+        if (active) throw new ConfigError('此数据库已有采集器在运行，请勿重复启动。');
+      }
+      this.db.prepare('INSERT OR REPLACE INTO collector_owner VALUES(1,?)').run(process.pid);
+    });
+    this.ownsCollector = true;
+  }
+
+  releaseCollector() {
+    if (this.ownsCollector) {
+      this.db.prepare('DELETE FROM collector_owner WHERE id=1 AND pid=?').run(process.pid);
+      this.ownsCollector = false;
+    }
+  }
+
+  beat(connected: boolean, lastFrame: number, now = nowSeconds(), upstreamOffline = false) {
+    const state = !connected ? 0 : upstreamOffline ? -1 : 1;
+    this.db.prepare('INSERT OR REPLACE INTO health VALUES(1,?,?,?)').run(now, state, lastFrame);
   }
 
   health(now = nowSeconds()) {
@@ -85,9 +144,13 @@ export class Store {
     if (!row) return '未启动';
     if (now - Number(row.heartbeat) > 180) return '采集心跳过期';
     if (!row.connected) return '未连接';
+    if (row.connected === -1) return '协议端报告离线或异常';
     if (!row.lastFrame) return '已连接，等待首个事件';
     return now - Number(row.lastFrame) > 180 ? '连接静默超过 180 秒' : '近期收到事件';
   }
 
-  close() { this.db.close(); }
+  close() {
+    try { this.releaseCollector(); }
+    finally { this.db.close(); }
+  }
 }

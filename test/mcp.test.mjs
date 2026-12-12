@@ -62,8 +62,28 @@ test('同一 MCP 进程重读白名单，强制脱敏、忽略旧配置，禁用
     assert.equal(r.structuredContent.entries[0].text,'报名 [邮箱] [链接]');
     assert.doesNotMatch(JSON.stringify(r),/example|private|senderId|messageId/);
   }
+  const page = args => client.callTool({ name:'groupsentry_candidates', arguments:args });
+  const writer = new Store(join(dir, config.store.path));
+  const add = (time, body) => writer.insert({groupId:'1',senderId:'5',messageId:'m'+time,time,
+    body:'报名 '+body,mentionAll:false});
+  const boundary = lastWindow(config.scheduler).start;
+  let first;
+  try {
+    add(boundary+20,'A');
+    add(boundary+40,'B');
+    first = (await page({limit:2})).structuredContent;
+    add(boundary+10,'迟到');
+  } finally { writer.close(); }
+  const next = (await page({snapshot:first.snapshot,offset:first.nextOffset})).structuredContent;
+  assert.equal(next.total,3);
+  assert.equal(next.entries[0].text,'报名 B');
+  assert.equal(next.nextOffset,null);
+  const updated = (await page({limit:1})).structuredContent;
+  assert.equal(updated.total,4);
+  assert.equal((await page({snapshot:first.snapshot,offset:2})).isError,true);
   config.adapter.groups = ['2'];
   save();
+  assert.equal((await page({snapshot:updated.snapshot,offset:1})).isError,true);
   assert.equal((await call()).structuredContent.total,0);
   config.filter.enabled = false;
   save();

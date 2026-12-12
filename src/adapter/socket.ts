@@ -1,4 +1,5 @@
 import WebSocket, { WebSocketServer } from 'ws';
+import { addressIssue } from './config.js';
 import { ConfigError, type Config } from '../config/index.js';
 
 type Hooks = {
@@ -11,11 +12,8 @@ export function subscribe(adapter: Config['adapter'], hooks: Hooks, baseDelay = 
   const url = new URL(adapter.url);
   const token = adapter.tokenEnv && process.env[adapter.tokenEnv];
   if (adapter.tokenEnv && !token) throw new ConfigError('未设置 adapter.tokenEnv 指定的环境变量');
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if (adapter.mode === 'reverse' && (!local || url.protocol !== 'ws:' || !url.port)) {
-    throw new ConfigError('反向监听请使用带端口的本机地址，例如 ws://127.0.0.1:3001/events');
-  }
-  if (!local && url.protocol !== 'wss:') throw new ConfigError('远程连接请使用 wss 地址');
+  const issue = addressIssue(adapter.mode, url);
+  if (issue) throw new ConfigError(issue);
   const options = { maxPayload: 1024 * 1024, perMessageDeflate: false };
   const authorization = token ? 'Bearer ' + token : '';
   let stopped = false;

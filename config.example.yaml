@@ -30,7 +30,7 @@ sink:                            # 仅在 digest 或 watch 明确传入 --delive
   notion:
     enabled: false               # 是否追加摘要到 Notion
     # tokenEnv: NOTION_TOKEN     # 访问令牌的环境变量名
-    # pageId: "example-page"     # 目标页面 ID
+    # pageId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"   # 虚构示例，换成目标页面 ID
   github:
     enabled: false               # 是否写入 GitHub 仓库
     # tokenEnv: GITHUB_TOKEN     # 访问令牌的环境变量名

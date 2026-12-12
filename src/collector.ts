@@ -13,44 +13,70 @@ export function ingest(config: Config, store: Store) {
   };
 }
 
-export function collect(config: Config, store: Store, failed: () => void, baseDelay = 1000) {
+export function collect(config: Config, store: Store, failed: () => void, baseDelay = 1000,
+  current: () => boolean = () => true) {
   const accept = ingest(config, store);
   let connected = false;
+  let upstreamOffline = false;
   let lastFrame = 0;
   let lastCleanup = 0;
   function heartbeat() {
     try {
+      if (!current()) return failed();
       const now = nowSeconds();
       if (now - lastCleanup >= 3600) {
         store.prune(now - config.store.retentionDays * 86400);
         lastCleanup = now;
       }
-      store.beat(connected, lastFrame, now);
+      store.beat(connected, lastFrame, now, upstreamOffline);
     } catch { failed(); }
   }
 
-  const stop = subscribe(config.adapter, {
+  const start = () => subscribe(config.adapter, {
     event(value) {
       try {
+        if (!current()) return failed();
         const now = nowSeconds();
         accept(value, now);
+        const previous = upstreamOffline;
+        if (value && typeof value === 'object' && 'post_type' in value && value.post_type === 'meta_event'
+            && 'meta_event_type' in value && value.meta_event_type === 'heartbeat'
+            && 'status' in value && value.status && typeof value.status === 'object') {
+          const status = value.status;
+          const online = 'online' in status ? status.online : undefined;
+          const good = 'good' in status ? status.good : undefined;
+          if (online === false || good === false) upstreamOffline = true;
+          else if (online === true || good === true) upstreamOffline = false;
+        }
         const initial = lastFrame === 0;
         lastFrame = now;
-        if (initial) heartbeat();
+        if (initial || previous !== upstreamOffline) heartbeat();
       } catch { failed(); }
     },
     state(isOpen) {
       connected = isOpen;
+      upstreamOffline = false;
       lastFrame = 0;
       heartbeat();
     },
     failed
   }, baseDelay);
+  store.acquireCollector();
+  let stop: () => void;
+  try { stop = start(); }
+  catch (error) {
+    store.releaseCollector();
+    throw error;
+  }
   const timer = setInterval(heartbeat, 30_000);
   heartbeat();
+  let stopped = false;
   return () => {
+    if (stopped) return;
+    stopped = true;
     clearInterval(timer);
     stop();
-    store.beat(false, lastFrame);
+    try { store.beat(false, lastFrame); }
+    finally { store.releaseCollector(); }
   };
 }

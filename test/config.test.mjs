@@ -36,6 +36,8 @@ for (const [label, change, expected] of [
   ['拼错的字段', c => c.digest.redcat = false, /digest 下有未定义/],
   ['非法脱敏开关', c => c.digest.redact = 'yes', /digest\.redact/],
   ['缺少 Notion 参数', c => c.sink.notion.enabled = true, /sink\.notion\.pageId/],
+  ['无效页面 ID', c => c.sink.notion = { enabled:true, tokenEnv:'DEMO', pageId:'invalid' }, /sink\.notion\.pageId/],
+  ['无效仓库目录', c => c.sink.github = { enabled:true, tokenEnv:'DEMO', repository:'example/inbox', path:'../' }, /sink\.github\.path/],
   ['缺少 GitHub 参数', c => c.sink.github.enabled = true, /sink\.github\.repository/],
   ['缺少 Webhook 参数', c => c.sink.webhook.enabled = true, /sink\.webhook\.urlEnv/],
   ['无效时区', c => c.scheduler.timezone = 'Invalid/Zone', /scheduler\.timezone/],
@@ -69,7 +71,7 @@ test('CLI 从工作目录读取 config.yaml，启用渠道也只校验，输出�
   c.filter.exclude = ['PRIVATE_TEXT'];
   c.digest.llm = { enabled: true, model: 'PRIVATE_MODEL', baseURL: 'https://example.invalid/v1', apiKeyEnv: 'PRIVATE_KEY_ENV' };
   c.sink.github = { enabled: true, repository: 'example/PRIVATE_REPO', tokenEnv: 'PRIVATE_TOKEN', path: 'digests/' };
-  c.sink.notion = { enabled: true, pageId: 'PRIVATE_PAGE', tokenEnv: 'PRIVATE_TOKEN' };
+  c.sink.notion = { enabled: true, pageId: 'a'.repeat(32), tokenEnv: 'PRIVATE_TOKEN' };
   c.sink.webhook = { enabled: true, urlEnv: 'PRIVATE_URL' };
   const save = () => writeFileSync(join(cwd, 'config.yaml'), stringify(c));
   save();

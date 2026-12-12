@@ -7,7 +7,7 @@ import { lastWindow } from '../scheduler/window.js';
 
 export { redact } from './privacy.js';
 
-export function summarize(config: Config, messages: Message[]) {
+export function summarize(config: Config, messages: Iterable<Message>) {
   const select = createFilter(config);
   const groups = new Map(config.adapter.groups.map((id, i) => [id, '群' + (i + 1)]));
   const items = new Map<string, {
@@ -36,7 +36,7 @@ export function buildDigest(config: Config, store: Store, now = new Date(), curr
   const { start, end } = current
     ? { start: last.end, end: Math.floor(now.getTime() / 1000) + 1 }
     : last;
-  const { hits, items } = summarize(config, store.window(start, end));
+  const { hits, items } = summarize(config, store.messages(start, end));
   const entries = items.map(item => ({
     time: item.time, groups: [...item.sources], count: item.count,
     reasons: item.reasons.map(singleLine), text: item.body

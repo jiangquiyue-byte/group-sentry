@@ -1,4 +1,4 @@
-import { ConfigError, loadConfig, type Config } from '../config/index.js';
+import { ConfigError, loadConfigSnapshot, type Config } from '../config/index.js';
 
 function summary(config: Config): string {
   const { adapter, store, filter, digest, sink, scheduler } = config;
@@ -10,6 +10,7 @@ function summary(config: Config): string {
     `SQLite 保留 ${store.retentionDays} 天，过滤${state(filter.enabled)}，关键词 ${filter.keywordGroups.length} 组`,
     `脱敏${state(digest.redact)}，分发渠道 ${channels.join('、') || '无'}`,
     `定时计划 ${scheduler.cron.length} 条，外部投递需显式使用 --deliver`,
+    ...(scheduler.realtime ? ['提示 · realtime 当前不生效，仅支持按时段读取和投递。'] : [])
   ].join('\n');
 }
 
@@ -42,7 +43,8 @@ async function main(args: string[]) {
     const { demo } = await import('./demo.js');
     return console.log(await demo(json));
   }
-  const config = await loadConfig(args[0]);
+  const { config, current } = await loadConfigSnapshot(args[0]);
+  const changed = '配置已变更或不可读，已停止使用旧配置。请检查配置后重启命令。';
   if (command === 'check') return console.log(summary(config));
   const { Store } = await import('../store/index.js');
   const readOnly = command !== 'collect' && !send;
@@ -67,11 +69,12 @@ async function main(args: string[]) {
     } else if (command === 'digest' || command === 'watch') {
       const { buildDigest, renderDigest } = await import('../digest/index.js');
       const output = async (end: Date, signal?: AbortSignal) => {
+        if (!current()) throw new ConfigError(changed);
         const digest = buildDigest(config, store, end);
         console.log(json ? JSON.stringify(digest) : renderDigest(digest));
         if (!send) return;
         const { deliver } = await import('../sink/index.js');
-        for (const receipt of await deliver(config, store, digest, signal)) {
+        for (const receipt of await deliver(config, store, digest, signal, fetch, current)) {
           console.error(receipt.channel + ' · ' + receipt.detail);
           if (receipt.state === 'failed' || receipt.state === 'unknown') process.exitCode = 1;
         }
@@ -89,6 +92,7 @@ async function main(args: string[]) {
       try {
         while (!signal.aborted) {
           await pause(5000, undefined, { signal });
+          if (!current()) throw new ConfigError(changed);
           await tick();
         }
       } catch (error) {
@@ -102,10 +106,10 @@ async function main(args: string[]) {
       let finish!: () => void;
       const done = new Promise<void>(resolve => { finish = resolve; });
       const stop = collect(config, store, () => {
-        console.error('监听或本地写入失败，采集已停止');
+        console.error(current() ? '监听或本地写入失败，采集已停止' : changed);
         process.exitCode = 1;
         finish();
-      });
+      }, 1000, current);
       process.once('SIGINT', finish);
       process.once('SIGTERM', finish);
       console.log('已启动只读采集器，连接状态请用 npm run doctor 查看。按 Ctrl+C 停止。');

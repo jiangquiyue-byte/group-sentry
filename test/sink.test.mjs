@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,4 +148,70 @@ test('真实 CLI 仅 --deliver 才投递到本机 Webhook，重启后跳过已�
   const repeat = await run('--deliver');
   assert.match(repeat.stderr,/本期已投递/);
   assert.equal(calls.length,1);
+  const writer = new Store(config.store.path);
+  writer.insert({ groupId:'1', senderId:'9', time:start+5, messageId:'77', mentionAll:false, body:'报名补充' });
+  writer.close();
+  const extra = await run('--deliver');
+  assert.match(extra.stderr,/已补发 1 项/);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].entries.length,1);
+  assert.equal(calls[1].entries[0].text,'报名补充');
+  assert.equal(calls[1].supplement,true);
+  await run('--deliver');
+  assert.equal(calls.length,2);
+});
+
+test('补发与原批次分开去重，补发失败后只重试未确认的新增项', async t => {
+  const {config,store,digest}=await fixture(t);
+  const requests=[];
+  let reject=false;
+  const mock = async(url,opts) => {
+    requests.push({url,...opts});
+    if (reject && opts.method==='POST') return new Response('', {status:400});
+    return Response.json({private:true});
+  };
+  const run=()=>deliver(config,store,digest,undefined,mock);
+  await run();
+  digest.entries.push({...digest.entries[0], text:'新报名',time:digest.window.start+2,count:1});
+  reject=true;
+  assert.deepEqual((await run()).map(r=>r.state),['sent','sent','failed']);
+  reject=false;
+  assert.deepEqual((await run()).map(r=>r.state),['skipped','skipped','sent']);
+  const posts=requests.filter(r=>r.method==='POST');
+  assert.notEqual(posts[0].headers['Idempotency-Key'],posts[1].headers['Idempotency-Key']);
+  assert.equal(posts[1].headers['Idempotency-Key'],posts[2].headers['Idempotency-Key']);
+  assert.equal(JSON.parse(posts[2].body).entries.length,1);
+  assert.match(requests.filter(r=>r.method==='PUT')[1].url,/-extra-[a-f0-9]+\.json$/);
+  assert.match(requests.filter(r=>r.method==='PATCH')[1].body,/本期补充/);
+});
+
+test('投递重试前再次检查配置是否有效', async t=>{
+  const {config,store,digest}=await fixture(t);
+  config.sink.github.enabled=config.sink.notion.enabled=false;
+  let calls=0;
+  const mock=async()=>{calls++;return new Response('',{status:429});};
+  const r=await deliver(config,store,digest,undefined,mock,()=>calls===0);
+  assert.equal(calls,1);
+  assert.equal(r[0].state,'failed');
+  assert.match(r[0].detail,/配置已变更/);
+});
+
+test('旧版整期投递凭据不重放、不假定已核对新增消息', async t=>{
+  const {config,digest,hook}=await fixture(t);
+  config.sink.github.enabled=config.sink.notion.enabled=false;
+  const id=createHash('sha256').update(JSON.stringify(['webhook',process.env[hook],digest.window.start,digest.window.end])).digest('hex');
+  const dir=mkdtempSync(join(tmpdir(),'gs-legacy-'));
+  const file=join(dir,'legacy.db');
+  new Store(file).close();
+  const sql=new DatabaseSync(file);
+  sql.exec('CREATE TABLE deliveries(id TEXT PRIMARY KEY,state TEXT NOT NULL,updated INTEGER NOT NULL) STRICT');
+  sql.prepare("INSERT INTO deliveries VALUES(?, 'sent', 1)").run(id);
+  sql.close();
+  const store=new Store(file);
+  let count=0;
+  try {
+    const r=await deliver(config,store,digest,undefined,async()=>{count++;return Response.json({});});
+    assert.equal(count,0);
+    assert.match(r[0].detail,/旧版已投递/);
+  } finally {store.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});}
 });
