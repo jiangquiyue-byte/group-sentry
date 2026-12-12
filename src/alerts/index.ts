@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { loadConfig } from '../config/index.js';
-import { Store } from '../store/index.js';
-import { runMonitor, type Health } from './monitor.js';
+import { runMonitor } from './monitor.js';
+import { probeDatabase } from './probe.js';
 
 async function main() {
   const args = process.argv.slice(2);
@@ -19,11 +19,7 @@ async function main() {
     title: 'GroupSentry · 采集提醒', stateFile: config.store.path + '.alerts.json',
     ...(qr ? { qrFile: resolve(qr) } : {}),
     log: text => console.error(new Date().toISOString(), text),
-    async probe(): Promise<Health> {
-      const db = new Store(config.store.path, true);
-      try { return db.alertHealth(); }
-      finally { db.close(); }
-    }
+    probe: () => probeDatabase(args[0], config.store.path)
   }, controller.signal);
 }
 

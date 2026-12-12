@@ -215,3 +215,42 @@ test('旧版整期投递凭据不重放、不假定已核对新增消息', async
     assert.match(r[0].detail,/旧版已投递/);
   } finally {store.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});}
 });
+
+test('限流等待中停止 watch 没有发出第二次请求，重新运行可以正常投递',async t=>{
+  const {config,store,digest}=await fixture(t);
+  config.sink.notion.enabled=config.sink.github.enabled=false;
+  const ctrl=new AbortController();
+  const first=await deliver(config,store,digest,ctrl.signal,async()=>{
+    setTimeout(()=>ctrl.abort(),15);
+    return new Response(null,{status:429});
+  });
+  const next=await deliver(config,store,digest,undefined,async()=>new Response(null,{status:204}));
+  assert.deepEqual([first[0].state,next[0].state],['failed','sent']);
+});
+
+test('Webhook 返回网关错误时不重复提交结果未知的请求',async t=>{
+  const {config,store,digest}=await fixture(t);
+  config.sink.github.enabled=config.sink.notion.enabled=false;
+  let calls=0;
+  const run=()=>deliver(config,store,digest,undefined,async()=>{
+    calls++;
+    return new Response(null,{status:504});
+  });
+  const [a]=await run();
+  const [b]=await run();
+  assert.deepEqual([a.state,b.state,calls],['unknown','unknown',1]);
+});
+
+test('GitHub 在限流重试时重新核对目标可见性，转为公开后不再提交',async t=>{
+  const {config,store,digest}=await fixture(t);
+  config.sink.notion.enabled=config.sink.webhook.enabled=false;
+  let writes=0;
+  const [result]=await deliver(config,store,digest,undefined,async(_,opts)=>{
+    if(opts.method==='GET') return Response.json({private:writes===0});
+    writes++;
+    return new Response(null,{status:writes===1 ? 429 : 201});
+  });
+  assert.equal(writes,1);
+  assert.equal(result.state,'failed');
+  assert.match(result.detail,/私有/);
+});

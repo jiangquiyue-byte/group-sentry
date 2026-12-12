@@ -92,3 +92,46 @@ test('拒绝对外反向监听，缺少约定令牌时不降级', () => {
     assert.throws(() => collect(c, db, assert.fail), /环境变量/);
   } finally { db.close(); }
 });
+
+test('半开连接无响应时释放并重连，空闲但回应控制帧的连接保持稳定', async t => {
+  const { subscribe } = await import('../dist/adapter/socket.js');
+  const server = new WebSocketServer({host:'127.0.0.1', port:0, autoPong:false});
+  await once(server,'listening');
+  let connections=0, dataFrames=0, pongs=0;
+  server.on('connection', peer => {
+    connections++;
+    peer.on('message', () => dataFrames++);
+    if (connections > 1) peer.on('ping', data => { pongs++; peer.pong(data); });
+  });
+  const stop = subscribe({...config.adapter,url:'ws://127.0.0.1:'+server.address().port},
+    {state(){},event(){},failed:assert.fail}, 10, 80);
+  t.after(()=>{ stop(); for(const peer of server.clients) peer.terminate(); server.close(); });
+  await until(()=>pongs>=3);
+  assert.equal(connections,2);
+  assert.equal(dataFrames,0);
+});
+
+test('上游明确离线后，重连的生命周期事件不能提前宣告恢复', async t=>{
+  const db=new Store(':memory:');
+  const server=new WebSocketServer({host:'127.0.0.1',port:0});
+  await once(server,'listening');
+  const c=structuredClone(config);
+  c.adapter.url='ws://127.0.0.1:'+server.address().port;
+  const peers=[];
+  server.on('connection', peer=>peers.push(peer));
+  const stop=collect(c,db,assert.fail,15);
+  t.after(()=>{stop();db.close();server.close();});
+  const beat=online=>JSON.stringify({post_type:'meta_event',meta_event_type:'heartbeat',status:{online}});
+  await until(()=>peers.length===1);
+  peers[0].send(beat(false));
+  await until(()=>db.alertHealth()==='offline');
+  peers[0].close();
+  await until(()=>peers.length===2);
+  peers[1].send(JSON.stringify({post_type:'meta_event',meta_event_type:'lifecycle'}));
+  // 收到后续消息证明前面的事件已处理。
+  peers[1].send(frame(3));
+  await until(()=>db.window(0,nowSeconds()+2).length===1);
+  assert.equal(db.alertHealth(),'offline');
+  peers[1].send(beat(true));
+  await until(()=>db.alertHealth()==='healthy');
+});

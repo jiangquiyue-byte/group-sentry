@@ -89,3 +89,14 @@ test('同一 MCP 进程重读白名单，强制脱敏、忽略旧配置，禁用
   save();
   assert.equal((await call()).isError,true);
 });
+
+test('同一窗口连续发起查询后，缺少快照的翻页不能误读另一份结果',async t=>{
+  const client=await connect(t,'--demo');
+  const page=args=>client.callTool({name:'groupsentry_candidates',arguments:args});
+  const a=(await page({limit:1})).structuredContent;
+  const b=(await page({limit:1})).structuredContent;
+  assert.notEqual(a.snapshot,b.snapshot);
+  assert.equal((await page({offset:a.nextOffset})).isError,true);
+  const next=await page({offset:b.nextOffset,snapshot:b.snapshot});
+  assert.equal(next.structuredContent.entries[0].text,'[@全体] 明天改到二楼集合');
+});

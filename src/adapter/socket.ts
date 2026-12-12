@@ -8,7 +8,7 @@ type Hooks = {
   failed: () => void;
 };
 
-export function subscribe(adapter: Config['adapter'], hooks: Hooks, baseDelay = 1000) {
+export function subscribe(adapter: Config['adapter'], hooks: Hooks, baseDelay = 1000, pingMs = 30_000) {
   const url = new URL(adapter.url);
   const token = adapter.tokenEnv && process.env[adapter.tokenEnv];
   if (adapter.tokenEnv && !token) throw new ConfigError('未设置 adapter.tokenEnv 指定的环境变量');
@@ -24,11 +24,26 @@ export function subscribe(adapter: Config['adapter'], hooks: Hooks, baseDelay = 
 
   function attach(ws: WebSocket) {
     socket = ws;
-    const connected = () => hooks.state(true);
+    // 休眠或断网时 TCP 不一定发出 close。控制帧只判断链路存活，不更新 QQ 在线状态。
+    let waiting = false;
+    let timer: NodeJS.Timeout | undefined;
+    const alive = () => { waiting = false; };
+    ws.on('pong', alive);
+    const connected = () => {
+      if (stopped) return ws.terminate();
+      timer = setInterval(() => {
+        if (stopped || ws.readyState !== WebSocket.OPEN) return;
+        if (waiting) return ws.terminate();
+        waiting = true;
+        ws.ping();
+      }, pingMs);
+      hooks.state(true);
+    };
     if (ws.readyState === WebSocket.OPEN) connected();
     else ws.once('open', connected);
     ws.on('error', () => ws.terminate());
     ws.on('message', (data, binary) => {
+      alive();
       if (binary || stopped) return;
       let value: unknown;
       try { value = JSON.parse(data.toString()); }
@@ -38,6 +53,7 @@ export function subscribe(adapter: Config['adapter'], hooks: Hooks, baseDelay = 
       hooks.event(value);
     });
     ws.once('close', () => {
+      clearInterval(timer);
       if (stopped) return;
       socket = undefined;
       hooks.state(false);

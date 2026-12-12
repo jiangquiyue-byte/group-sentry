@@ -48,14 +48,14 @@ export function collect(config: Config, store: Store, failed: () => void, baseDe
           if (online === false || good === false) upstreamOffline = true;
           else if (online === true || good === true) upstreamOffline = false;
         }
-        const initial = lastFrame === 0;
+        const resumed = lastFrame === 0 || now - lastFrame > 180;
         lastFrame = now;
-        if (initial || previous !== upstreamOffline) heartbeat();
+        if (resumed || previous !== upstreamOffline) heartbeat();
       } catch { failed(); }
     },
     state(isOpen) {
       connected = isOpen;
-      upstreamOffline = false;
+      // WebSocket 重连不能撤销上游的离线报告，等明确的正常心跳再恢复。
       lastFrame = 0;
       heartbeat();
     },

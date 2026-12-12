@@ -6,6 +6,10 @@ import type { Message } from '../adapter/event.js';
 
 const APP_ID = 0x47534e31; // GSN1，防止把已有的其他数据库当成新项目的消息库
 export const nowSeconds = () => Math.floor(Date.now() / 1000);
+// 容忍读写跨秒，避免系统校时后将很久以前的心跳误当成未来数小时的在线证明。
+function recent(timestamp: number, now: number) {
+  return timestamp > 0 && timestamp >= now - 180 && timestamp <= now + 5;
+}
 
 export class Store {
   private readonly db: DatabaseSync;
@@ -142,18 +146,19 @@ export class Store {
   health(now = nowSeconds()) {
     const row = this.db.prepare('SELECT * FROM health WHERE id=1').get();
     if (!row) return '未启动';
-    if (now - Number(row.heartbeat) > 180) return '采集心跳过期';
+    if (!recent(Number(row.heartbeat), now)) return '采集心跳过期';
     if (!row.connected) return '未连接';
     if (row.connected === -1) return '协议端报告离线或异常';
     if (!row.lastFrame) return '已连接，等待首个事件';
-    return now - Number(row.lastFrame) > 180 ? '连接静默超过 180 秒' : '近期收到事件';
+    if (Number(row.lastFrame) > now + 5) return '最近事件时间异常，请检查系统时间';
+    return recent(Number(row.lastFrame), now) ? '近期收到事件' : '连接静默超过 180 秒';
   }
 
   alertHealth(now = nowSeconds()) {
     const row = this.db.prepare('SELECT * FROM health WHERE id=1').get();
-    if (!row || now - Number(row.heartbeat) > 180) return 'unknown' as const;
+    if (!row || !recent(Number(row.heartbeat), now)) return 'unknown' as const;
     if (row.connected !== 1) return 'offline' as const;
-    if (!row.lastFrame || now - Number(row.lastFrame) > 180) return 'collector' as const;
+    if (!recent(Number(row.lastFrame), now)) return 'collector' as const;
     return 'healthy' as const;
   }
 

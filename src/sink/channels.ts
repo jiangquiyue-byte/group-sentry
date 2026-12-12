@@ -3,7 +3,8 @@ import { renderDigest, type Digest } from '../digest/index.js';
 import { validDirectory } from './config.js';
 
 export type Channel = keyof Config['sink'];
-export type Request = (url: string, method: 'POST' | 'PATCH' | 'PUT' | 'GET', headers: Record<string,string>, body?: string) => Promise<Response>;
+export type Request = (url: string, method: 'POST' | 'PATCH' | 'PUT' | 'GET',
+  headers: Record<string,string>, body?: string, beforeWrite?: () => Promise<void>) => Promise<Response>;
 export interface Destination {
   target: string;
   send: (request: Request, id: string, digest: Digest & { supplement?: boolean }) => Promise<void>;
@@ -54,19 +55,21 @@ export function destination(name: Channel, config: Config['sink'], window: Diges
     const folder = dir.map(encodeURIComponent).join('/') + '/';
     return { target:repository.toLowerCase() + '/' + folder + prefix + '.json', async send(request, id, digest) {
       const filename = prefix + (digest.supplement ? '-extra-' + id.slice(0,16) : '') + '.json';
-      try {
-        const info = await request(repo, 'GET', headers);
-        const data = await info.json() as { private?: boolean };
-        if (data.private !== true) throw new DeliveryError('仅允许写入已确认的私有仓库');
-      } catch (error) {
-        if (error instanceof DeliveryError) throw error;
-        throw new DeliveryError('无法核对 GitHub 仓库可见性，未写入');
+      async function verifyPrivate() {
+        try {
+          const info = await request(repo, 'GET', headers);
+          const data = await info.json() as { private?: boolean };
+          if (data.private !== true) throw new DeliveryError('仅允许写入已确认的私有仓库');
+        } catch (error) {
+          if (error instanceof DeliveryError) throw error;
+          throw new DeliveryError('无法核对 GitHub 仓库可见性，未写入');
+        }
       }
       const content = Buffer.from(JSON.stringify(digest, null, 2) + '\n').toString('base64');
       // 不传 sha，远端已有文件时拒绝覆盖。
       await request(repo + '/contents/' + folder + filename, 'PUT', headers, JSON.stringify({
         message: 'GroupSentry ' + filename, content
-      }));
+      }), verifyPrivate);
     } };
   }
   if (name === 'webhook' && config.webhook.enabled) {

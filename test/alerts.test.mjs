@@ -170,3 +170,63 @@ test('实时数据库健康判断区分进程停摆、账号离线、等待事�
     assert.equal(db.alertHealth(now+181),'unknown');
   } finally {db.close();}
 });
+
+test('换码文件短暂消失时旧图不可读，新图沿用同一页且不重复启动浏览器',async t=>{
+  const {source,service,urls,events,qrFile}=setup(t);
+  source.health='offline';
+  writeFileSync(qrFile,pixel);
+  const now=Date.now();
+  await service.check(now);
+  const get=()=>fetch(new URL('image',urls[0]));
+  rmSync(qrFile);
+  await service.check(now+30000);
+  assert.equal((await get()).status,404);
+  writeFileSync(qrFile,second);
+  await service.check(now+60000);
+  assert.equal(urls.length,1);
+  assert.equal(events.length,1);
+  assert.deepEqual(Buffer.from(await (await get()).arrayBuffer()),second);
+});
+
+test('系统时间回拨后，未来的旧心跳和消息时间不再表示在线',()=>{
+  const db=new Store(':memory:');
+  try {
+    const now=1700000000;
+    db.beat(true,now+3600,now+3600);
+    assert.equal(db.alertHealth(now),'unknown');
+    assert.notEqual(db.health(now),'近期收到事件');
+    db.beat(true,now+3600,now);
+    assert.equal(db.alertHealth(now),'collector');
+    assert.notEqual(db.health(now),'近期收到事件');
+    db.beat(true,now,now);
+    assert.equal(db.alertHealth(now),'healthy');
+  } finally {db.close();}
+});
+
+test('配置换库时巡检不能继续报告旧库在线，配置失效时不启动扫码',async t=>{
+  const {probeDatabase}=await import('../dist/alerts/probe.js');
+  const {parse,stringify}=await import('yaml');
+  const {opts,events,urls,qrFile,stateFile}=setup(t);
+  const path=stateFile+'.db';
+  const file=stateFile+'.yaml';
+  const config=parse(readFileSync('config.example.yaml','utf8'));
+  config.store.path=path;
+  writeFileSync(file,stringify(config));
+  const db=new Store(path);
+  db.beat(true,Math.floor(Date.now()/1000));
+  db.close();
+  const probe=()=>probeDatabase(file,path);
+  assert.equal(await probe(),'healthy');
+  config.store.path=path+'.new';
+  writeFileSync(file,stringify(config));
+  assert.equal(await probe(),'config');
+  writeFileSync(qrFile,pixel);
+  const agent=monitor({...opts,probe});
+  t.after(()=>agent.close());
+  const now=Date.now();
+  await agent.check(now);
+  rmSync(file);
+  await agent.check(now+60000);
+  assert.equal(urls.length,0);
+  assert.match(events.at(-1).text,/配置/);
+});

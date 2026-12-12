@@ -21,9 +21,10 @@ function fingerprints(digest: Digest) {
 }
 
 function client(transport: typeof fetch, current: () => boolean, signal?: AbortSignal): Request {
-  return async (url, method, headers, body) => {
+  return async (url, method, headers, body, beforeWrite) => {
     for (let attempt = 1; ; attempt++) {
-      signal?.throwIfAborted();
+      if (beforeWrite) await beforeWrite();
+      if (signal?.aborted) throw new DeliveryError('发送前已取消投递');
       if (!current()) throw new DeliveryError('配置已变更或不可读，已取消投递');
       const timeout = AbortSignal.timeout(10000);
       const response = await transport(url, {
@@ -38,13 +39,17 @@ function client(transport: typeof fetch, current: () => boolean, signal?: AbortS
       await response.body?.cancel();
       const status = response.status;
       const wait = Number(response.headers.get('retry-after') ?? 0) * 1000;
-      // Notion 追加没有幂等保证。服务端错误时不能判定是否已经写入。
-      if (method === 'PATCH' && status >= 500) throw Error();
+      // 网关报错时上游可能已经写入。Webhook 也不一定实施幂等键，不能盲目重试。
+      if (method !== 'GET' && status >= 500) throw Error();
       const retriable = status === 429 || [500,502,503,504].includes(status);
       if (attempt >= 3 || !retriable || !Number.isFinite(wait) || wait > 10000) {
         throw new DeliveryError('HTTP ' + status);
       }
-      await pause(Math.max(250 * 2 ** (attempt - 1), wait), undefined, { signal });
+      try { await pause(Math.max(250 * 2 ** (attempt - 1), wait), undefined, { signal }); }
+      catch (error) {
+        if (signal?.aborted) throw new DeliveryError('等待重试时已取消投递');
+        throw error;
+      }
     }
   };
 }
