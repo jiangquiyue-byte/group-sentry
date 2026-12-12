@@ -59,6 +59,23 @@ export class Store {
     return this.db.prepare('DELETE FROM messages WHERE time < ?').run(before).changes;
   }
 
+  // 只在显式投递时建表。主键由渠道、目标和时间窗的哈希组成，不记录正文或令牌。
+  claimDelivery(key: string) {
+    this.db.exec(`CREATE TABLE IF NOT EXISTS deliveries (
+      id TEXT PRIMARY KEY, state TEXT NOT NULL, updated INTEGER NOT NULL
+    ) STRICT`);
+    const result = this.db.prepare("INSERT OR IGNORE INTO deliveries VALUES(?, 'pending', ?)")
+      .run(key, nowSeconds());
+    if (result.changes) return 'claimed';
+    return this.db.prepare('SELECT state FROM deliveries WHERE id=?').get(key)?.state === 'sent'
+      ? 'sent' : 'pending';
+  }
+
+  finishDelivery(key: string, success: boolean) {
+    if (success) this.db.prepare("UPDATE deliveries SET state='sent', updated=? WHERE id=?").run(nowSeconds(), key);
+    else this.db.prepare("DELETE FROM deliveries WHERE id=? AND state='pending'").run(key);
+  }
+
   beat(connected: boolean, lastFrame: number, now = nowSeconds()) {
     this.db.prepare('INSERT OR REPLACE INTO health VALUES(1,?,?,?)').run(now, Number(connected), lastFrame);
   }

@@ -1,4 +1,4 @@
-# npm start 只检查配置。collect 接收 OneBot 事件。启用 AI 后 digest 和 watch 会调用模型。
+# npm start 只检查配置。collect 接收 OneBot 事件，MCP 只读本地候选。
 # 复制为 config.yaml 后修改。所有以 Env 结尾的字段只填环境变量名。
 adapter:
   mode: forward                  # forward 主动连接，reverse 等待协议端连接
@@ -24,16 +24,9 @@ filter:
   mentionAll: true               # 将 @全体 作为命中条件
 
 digest:
-  redact: true                   # 本地规则摘要使用基础掩码，模型请求始终做掩码
-  llm:
-    enabled: false               # 开启后需填写以下三项，且保持 filter.enabled 为 true
-    # baseURL: "https://example.invalid/v1"  # 接口根地址，不含 /chat/completions
-    # model: "example-model"                 # 模型标识
-    # apiKeyEnv: GROUP_SENTRY_LLM_KEY        # 密钥的环境变量名
-    timeoutMs: 15000             # 每批超时毫秒数，100 至 60000
-    maxBatches: 4                # 每次生成最多 1 至 20 批，每批最多 8 项
+  redact: true                   # 本地终端使用基础掩码，MCP 和外部投递始终做掩码
 
-sink:                            # 分发预留配置，目前仅校验，不外发
+sink:                            # 仅在 digest 或 watch 明确传入 --deliver 后投递
   notion:
     enabled: false               # 是否追加摘要到 Notion
     # tokenEnv: NOTION_TOKEN     # 访问令牌的环境变量名

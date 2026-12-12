@@ -4,10 +4,8 @@ import { ingest } from '../collector.js';
 import { Store } from '../store/index.js';
 import { report } from '../digest/index.js';
 
-export async function demo(json = false) {
+export async function sample() {
   const config = await loadConfig(fileURLToPath(new URL('../../config.example.yaml', import.meta.url)));
-  // 即使用户修改了示例配置，演示也不能把内容发往模型。
-  config.digest.llm.enabled = false;
   const store = new Store(':memory:');
   try {
     const accept = ingest(config, store);
@@ -27,11 +25,21 @@ export async function demo(json = false) {
       }, now.getTime() / 1000);
       counts[state]++;
     }
-    if (json) return await report(config, store, now, true);
+    return { config, store, now, counts, total: sample.length };
+  } catch (error) {
+    store.close();
+    throw error;
+  }
+}
+
+export async function demo(json = false) {
+  const { config, store, now, counts, total } = await sample();
+  try {
+    if (json) return report(config, store, now, true);
     return [
       '离线演示 · 虚构数据，仅使用内存数据库',
-      `输入 ${sample.length} 条，入库 ${counts.inserted} 条，重复 ${counts.duplicate} 条，忽略 ${counts.ignored} 条`,
-      await report(config, store, now)
+      `输入 ${total} 条，入库 ${counts.inserted} 条，重复 ${counts.duplicate} 条，忽略 ${counts.ignored} 条`,
+      report(config, store, now)
     ].join('\n');
   } finally { store.close(); }
 }

@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
 import { adapterSchema } from '../adapter/config.js';
@@ -68,5 +69,7 @@ export async function loadConfig(file = 'config.yaml'): Promise<Config> {
     }
     throw new ConfigError('读取配置失败，请检查文件路径和读取权限');
   }
-  return parseConfig(source);
+  const config = parseConfig(source);
+  if (config.store.path !== ':memory:') config.store.path = resolve(dirname(file), config.store.path);
+  return config;
 }

@@ -1,7 +1,7 @@
 {
   "name": "group-sentry",
   "version": "0.0.0",
-  "description": "GroupSentry · 只读群消息筛选与本地摘要",
+  "description": "GroupSentry · 为 Agent 提供只读群消息候选的 MCP 工具",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,6 +13,8 @@
     "check:example": "npm start -- config.example.yaml",
     "init": "node dist/cli/index.js init",
     "watch": "node dist/cli/index.js watch",
+    "mcp": "node dist/mcp/index.js",
+    "mcp:config": "node dist/mcp/config.js",
     "test": "npm run build && node --test test/*.test.mjs",
     "dry-run": "node dist/cli/index.js dry-run",
     "collect": "node dist/cli/index.js collect",
@@ -20,6 +22,7 @@
     "digest": "node dist/cli/index.js digest"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "cron-parser": "^5.10.7",
     "ws": "^8.23.2",
     "yaml": "^2.9.1",

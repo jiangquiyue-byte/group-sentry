@@ -23,7 +23,8 @@ test('独立目录首次初始化、拒绝覆盖、巡检与手动摘要', async
   const config = await loadConfig(yaml);
   assert.equal(run('doctor').status, 1);
   assert.equal(run('dry-run').status, 0);
-  const path = join(cwd, config.store.path);
+  const path = config.store.path;
+  assert.equal(path, join(cwd, 'data/messages.db'));
   assert.equal(existsSync(path), false);
   const store = new Store(path);
   try {

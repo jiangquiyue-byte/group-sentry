@@ -8,9 +8,8 @@ function summary(config: Config): string {
     'GroupSentry · 配置校验通过（仅本地检查，未连接任何服务）',
     `OneBot ${adapter.mode === 'forward' ? '正向' : '反向'} WebSocket，白名单 ${adapter.groups.length} 个群`,
     `SQLite 保留 ${store.retentionDays} 天，过滤${state(filter.enabled)}，关键词 ${filter.keywordGroups.length} 组`,
-    `脱敏${state(digest.redact)}，LLM ${state(digest.llm.enabled)}，分发渠道 ${channels.join('、') || '无'}`,
-    `定时计划 ${scheduler.cron.length} 条，实时推送${state(scheduler.realtime)}`,
-    ...(digest.llm.enabled ? ['提示 · digest 和 watch 会尝试向模型发送脱敏候选，可用 --local 禁用。'] : [])
+    `脱敏${state(digest.redact)}，分发渠道 ${channels.join('、') || '无'}`,
+    `定时计划 ${scheduler.cron.length} 条，外部投递需显式使用 --deliver`,
   ].join('\n');
 }
 
@@ -19,12 +18,14 @@ async function main(args: string[]) {
   if (json) args.splice(args.indexOf('--json'), 1);
   const local = args.includes('--local');
   if (local) args.splice(args.indexOf('--local'), 1);
+  const send = args.includes('--deliver');
+  if (send) args.splice(args.indexOf('--deliver'), 1);
   const commands = ['check', 'dry-run', 'collect', 'doctor', 'digest', 'watch', 'init'];
   const command = commands.includes(args[0] ?? '') ? args.shift()! : 'check';
-  const help = '用法  npm start -- [' + commands.join('|') + '] [配置文件路径] [--json] [--local]';
+  const help = '用法  npm start -- [' + commands.join('|') + '] [配置文件路径] [--json] [--local|--deliver]';
   if (args[0] === '--help' || args[0] === '-h') return console.log(help);
   if ((json && !['digest', 'watch', 'dry-run'].includes(command)) ||
-      (local && !['digest', 'watch'].includes(command)) ||
+      (local && send) || ((local || send) && !['digest', 'watch'].includes(command)) ||
       args.length > 1 || args[0]?.startsWith('-') || (['dry-run', 'init'].includes(command) && args.length)) {
     throw new ConfigError(help);
   }
@@ -42,10 +43,15 @@ async function main(args: string[]) {
     return console.log(await demo(json));
   }
   const config = await loadConfig(args[0]);
-  if (local) config.digest.llm.enabled = false;
   if (command === 'check') return console.log(summary(config));
   const { Store } = await import('../store/index.js');
-  const readOnly = command !== 'collect';
+  const readOnly = command !== 'collect' && !send;
+  if (send) {
+    if (!config.filter.enabled) throw new ConfigError('投递前请开启内容过滤');
+    if (!Object.values(config.sink).some(s => s.enabled)) throw new ConfigError('请先配置并开启投递渠道');
+    const { existsSync } = await import('node:fs');
+    if (!existsSync(config.store.path)) throw new ConfigError('没有可读取的数据库，请先启动 collect');
+  }
   let store: InstanceType<typeof Store>;
   try {
     store = new Store(config.store.path, readOnly);
@@ -59,17 +65,24 @@ async function main(args: string[]) {
       console.log('采集状态 · ' + health);
       if (health !== '近期收到事件') process.exitCode = 1;
     } else if (command === 'digest' || command === 'watch') {
-      const { report } = await import('../digest/index.js');
-      if (command === 'digest') return console.log(await report(config, store, new Date(), json));
+      const { buildDigest, renderDigest } = await import('../digest/index.js');
+      const output = async (end: Date, signal?: AbortSignal) => {
+        const digest = buildDigest(config, store, end);
+        console.log(json ? JSON.stringify(digest) : renderDigest(digest));
+        if (!send) return;
+        const { deliver } = await import('../sink/index.js');
+        for (const receipt of await deliver(config, store, digest, signal)) {
+          console.error(receipt.channel + ' · ' + receipt.detail);
+          if (receipt.state === 'failed' || receipt.state === 'unknown') process.exitCode = 1;
+        }
+      };
+      if (command === 'digest') return await output(new Date());
       const { scheduleReports } = await import('../scheduler/window.js');
       const { setTimeout: pause } = await import('node:timers/promises');
       const controller = new AbortController();
       const { signal } = controller;
       const stop = () => controller.abort();
-      const tick = scheduleReports(config.scheduler, async end => {
-        const text = await report(config, store, end, json, signal);
-        if (!signal.aborted) console.log(text);
-      });
+      const tick = scheduleReports(config.scheduler, end => output(end, signal));
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);
       console.error('等待下一个定时时刻，按 Ctrl+C 停止。');

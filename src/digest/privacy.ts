@@ -13,8 +13,8 @@ export function redact(body: string): string {
     .replace(/\d{6,}/g, '[号码]');
 }
 
-// 外发与模型回包额外移除链接（包括邀请链接及查询串）和常见密钥形式。
-export function modelText(body: string) {
+// 给 Agent 和投递渠道的候选额外移除链接、邀请参数和常见密钥形式。
+export function externalText(body: string) {
   return redact(singleLine(body).normalize('NFKC')
     .replace(/(?:https?:\/\/|www\.)[^\s，。；！？、<>]+/gi, '[链接]')
     .replace(/(?:Bearer\s+|sk-|gh[pousr]_|github_pat_)[\w./+=-]{6,}/gi, '[凭据]'));

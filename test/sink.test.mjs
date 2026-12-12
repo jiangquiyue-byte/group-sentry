@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { stringify } from 'yaml';
+import { sample } from '../dist/cli/demo.js';
+import { buildDigest } from '../dist/digest/index.js';
+import { deliver } from '../dist/sink/index.js';
+import { Store } from '../dist/store/index.js';
+import { lastWindow } from '../dist/scheduler/window.js';
+
+async function fixture(t) {
+  const { config, store, now } = await sample();
+  const key = 'GS_' + randomUUID().replaceAll('-', '');
+  const hook = key + '_WEBHOOK';
+  process.env[key] = randomUUID();
+  process.env[hook] = 'https://example.invalid/events?token=PRIVATE';
+  t.after(() => { store.close(); delete process.env[key]; delete process.env[hook]; });
+  config.sink = {
+    notion: { enabled:true, tokenEnv:key, pageId:randomUUID() },
+    github: { enabled:true, tokenEnv:key, repository:'example/inbox', path:'daily notes/' },
+    webhook: { enabled:true, urlEnv:hook }
+  };
+  const digest = buildDigest(config,store,now);
+  digest.entries[0].text = '报名 demo@example.invalid https://example.invalid/PRIVATE';
+  return { config, store, digest, hook };
+}
+
+test('三渠道并行、脱敏，私有仓库只新建，同一目标同一期仅投递一次', async t => {
+  const {config, store, digest} = await fixture(t);
+  const sent = [];
+  const mock = async (url, opts) => {
+    sent.push({url,...opts});
+    return Response.json({private:true});
+  };
+  const run = () => deliver(config, store, digest, undefined, mock);
+  const first = run();
+  const simultaneous = await run();
+  assert.ok(simultaneous.every(r => r.state==='unknown'));
+  assert.ok((await first).every(r => r.state==='sent'));
+  assert.ok((await run()).every(r => r.state==='skipped'));
+  assert.equal(sent.length,4);
+  assert.ok(sent.every(r => r.redirect==='error'));
+  const patch = sent.find(r => r.method==='PATCH');
+  assert.match(patch.url,/^https:\/\/api.notion.com\/v1\/blocks\/[a-f0-9]{32}\/children$/);
+  assert.match(JSON.parse(patch.body).children[0].paragraph.rich_text[0].text.content,/报名 \[邮箱\] \[链接\]/);
+  const put = sent.find(r => r.method==='PUT');
+  assert.match(put.url,/contents\/daily%20notes\/digest-\d+-\d+\.json$/);
+  assert.ok(!('sha' in JSON.parse(put.body)));
+  const json = Buffer.from(JSON.parse(put.body).content,'base64').toString('utf8');
+  const post = sent.find(r => r.method==='POST');
+  assert.match(post.headers['Idempotency-Key'],/^[a-f0-9]{64}$/);
+  assert.deepEqual(JSON.parse(json),JSON.parse(post.body));
+  assert.doesNotMatch(json,/PRIVATE|example.invalid/);
+  assert.match(digest.entries[0].text,/PRIVATE/);
+});
+
+test('拒绝向公开仓库写入，限流最多尝试三次，其他渠道可独立成功', async t => {
+  const {config, store, digest} = await fixture(t);
+  const calls = [];
+  const mock = async (_,opts) => {
+    calls.push(opts.method);
+    if (opts.method==='GET') return Response.json({private:false});
+    if (opts.method==='POST') return new Response('PRIVATE', {status:429});
+    return Response.json({});
+  };
+  const result = await deliver(config, store, digest, undefined, mock);
+  assert.deepEqual(result.map(r=>r.state),['sent','failed','failed']);
+  assert.equal(calls.filter(x=>x==='POST').length,3);
+  assert.equal(calls.includes('PUT'),false);
+  assert.doesNotMatch(JSON.stringify(result),/PRIVATE/);
+  const again = await deliver(config,store,digest,undefined,async () => Response.json({private:true}));
+  assert.deepEqual(again.map(r=>r.state),['skipped','sent','sent']);
+});
+
+test('未配置凭据、无命中、关闭过滤、非法地址时不投递', async t => {
+  const {config, store, digest, hook} = await fixture(t);
+  let calls = 0;
+  const run = () => deliver(config,store,digest,undefined,async()=>{calls++;return Response.json({});});
+  config.filter.enabled = false;
+  assert.ok((await run()).every(r=>r.state==='failed'));
+  config.filter.enabled = true;
+  delete process.env[config.sink.notion.tokenEnv];
+  process.env[hook] = 'http://example.invalid/PRIVATE';
+  assert.ok((await run()).every(r=>r.state==='failed'));
+  digest.entries = [];
+  assert.ok((await run()).every(r=>r.state==='skipped'));
+  assert.equal(calls,0);
+});
+
+test('Notion 拆分长段落，连接中断后保留待确认标记，避免重复追加', async t => {
+  const {config, store, digest} = await fixture(t);
+  config.sink.github.enabled = config.sink.webhook.enabled = false;
+  digest.entries[0].text = '活动'.repeat(2500);
+  const calls = [];
+  const fail = async (_,opts) => { calls.push(opts); throw Error('PRIVATE'); };
+  const run = () => deliver(config,store,digest,undefined,fail);
+  assert.equal((await run())[0].state,'unknown');
+  assert.equal((await run())[0].state,'unknown');
+  assert.equal(calls.length,1);
+  const blocks = JSON.parse(calls[0].body).children;
+  assert.ok(blocks.length>=3);
+  assert.ok(blocks.every(b=>b.paragraph.rich_text[0].text.content.length<=1800));
+});
+
+test('真实 CLI 仅 --deliver 才投递到本机 Webhook，重启后跳过已送达窗口', async t => {
+  const {config,hook} = await fixture(t);
+  config.sink.github.enabled = config.sink.notion.enabled = false;
+  const calls = [];
+  const srv = createServer(async(req,res) => {
+    let body='';
+    for await (const part of req) body+=part;
+    calls.push(JSON.parse(body));
+    res.writeHead(204).end();
+  });
+  srv.listen(0,'127.0.0.1');
+  await once(srv,'listening');
+  process.env[hook]='http://127.0.0.1:'+srv.address().port+'/events';
+  const dir=mkdtempSync(join(tmpdir(),'gs-hook-'));
+  t.after(()=>{srv.close();rmSync(dir,{recursive:true,force:true,maxRetries:3});});
+  config.store.path=join(dir,'test.db');
+  config.digest.redact=false;
+  writeFileSync(join(dir,'config.yaml'),stringify(config));
+  const store=new Store(config.store.path);
+  const {start,end}=lastWindow(config.scheduler);
+  for(const time of [start,end]) store.insert({
+    groupId:'1', senderId:'9', time, messageId:String(time), mentionAll:false, body:'报名 cli@example.invalid'
+  });
+  store.close();
+  const cli=fileURLToPath(new URL('../dist/cli/index.js',import.meta.url));
+  const run=(...args)=>promisify(execFile)(process.execPath,[cli,'digest','--json',...args],{cwd:dir,timeout:10000});
+  await run();
+  await run('--local');
+  await assert.rejects(run('--local','--deliver'));
+  assert.equal(calls.length,0);
+  const sent = await run('--deliver');
+  assert.match(sent.stderr,/已投递/);
+  assert.equal(JSON.parse(sent.stdout).entries[0].text,'报名 cli@example.invalid');
+  assert.equal(calls[0].entries[0].text,'报名 [邮箱]');
+  const repeat = await run('--deliver');
+  assert.match(repeat.stderr,/本期已投递/);
+  assert.equal(calls.length,1);
+});

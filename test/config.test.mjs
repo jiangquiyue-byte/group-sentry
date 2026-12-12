@@ -14,7 +14,7 @@ const cli = fileURLToPath(new URL('../dist/cli/index.js', import.meta.url));
 test('示例可直接加载，默认开启脱敏，所有分发渠道关闭', () => {
   const value = parseConfig(example);
   assert.equal(value.digest.redact, true);
-  assert.equal(value.digest.llm.enabled, false);
+  assert.deepEqual(value.digest, { redact:true });
   assert.ok(Object.values(value.sink).every(channel => !channel.enabled));
   assert.deepEqual(value.scheduler.cron, ['50 11 * * *', '50 19 * * *']);
   const raw = parse(example);
@@ -34,7 +34,7 @@ for (const [label, change, expected] of [
   ['无效正则', c => c.filter.patterns = ['['], /filter\.patterns\.0/],
   ['发送者名单重叠', c => { c.filter.allowSenders = ['3']; c.filter.denySenders = ['3']; }, /filter\.denySenders/],
   ['拼错的字段', c => c.digest.redcat = false, /digest 下有未定义/],
-  ['缺少模型参数', c => c.digest.llm.enabled = true, /digest\.llm\.apiKeyEnv/],
+  ['非法脱敏开关', c => c.digest.redact = 'yes', /digest\.redact/],
   ['缺少 Notion 参数', c => c.sink.notion.enabled = true, /sink\.notion\.pageId/],
   ['缺少 GitHub 参数', c => c.sink.github.enabled = true, /sink\.github\.repository/],
   ['缺少 Webhook 参数', c => c.sink.webhook.enabled = true, /sink\.webhook\.urlEnv/],
@@ -78,10 +78,11 @@ test('CLI 从工作目录读取 config.yaml，启用渠道也只校验，输出�
   assert.match(valid.stdout, /反向 WebSocket/);
   assert.match(valid.stdout, /notion、github、webhook/);
   assert.doesNotMatch(valid.stdout + valid.stderr, /1234|PRIVATE|example\.invalid/);
-  c.digest.llm.apiKeyEnv = 'invalid-PRIVATE_VALUE';
+  assert.deepEqual(parseConfig(stringify(c)).digest, { redact:true });
+  c.sink.github.tokenEnv = 'invalid-PRIVATE_VALUE';
   save();
   const invalid = run();
   assert.equal(invalid.status, 1);
-  assert.match(invalid.stderr, /digest\.llm\.apiKeyEnv/);
+  assert.match(invalid.stderr, /sink\.github\.tokenEnv/);
   assert.doesNotMatch(invalid.stdout + invalid.stderr, /1234|PRIVATE/);
 });
