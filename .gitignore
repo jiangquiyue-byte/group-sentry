@@ -19,6 +19,9 @@ data/
 *.sqlite3
 *.sqlite3-*
 *.jsonl
+*.alerts.json
+*.alerts.json.*.tmp
+qrcode.png
 
 .DS_Store
 Thumbs.db

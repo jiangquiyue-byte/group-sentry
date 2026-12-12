@@ -149,6 +149,14 @@ export class Store {
     return now - Number(row.lastFrame) > 180 ? '连接静默超过 180 秒' : '近期收到事件';
   }
 
+  alertHealth(now = nowSeconds()) {
+    const row = this.db.prepare('SELECT * FROM health WHERE id=1').get();
+    if (!row || now - Number(row.heartbeat) > 180) return 'unknown' as const;
+    if (row.connected !== 1) return 'offline' as const;
+    if (!row.lastFrame || now - Number(row.lastFrame) > 180) return 'collector' as const;
+    return 'healthy' as const;
+  }
+
   close() {
     try { this.releaseCollector(); }
     finally { this.db.close(); }

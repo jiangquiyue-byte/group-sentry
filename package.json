@@ -19,6 +19,7 @@
     "dry-run": "node dist/cli/index.js dry-run",
     "collect": "node dist/cli/index.js collect",
     "doctor": "node dist/cli/index.js doctor",
+    "alerts": "node dist/alerts/index.js",
     "digest": "node dist/cli/index.js digest"
   },
   "dependencies": {
