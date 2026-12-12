@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="#快速开始"><strong>快速开始</strong></a> ·
-  <a href="docs/guide.md#接入自己的群">接入 QQ 群</a> ·
+  <a href="#让-agent-帮你安装"><strong>Agent 安装</strong></a> ·
+  <a href="#快速开始">手动安装</a> ·
   <a href="docs/guide.md#离线和扫码提醒">掉线提醒</a> ·
   <a href="docs/guide.md">使用手册</a>
 </p>
@@ -29,6 +29,21 @@
 | `[@全体]` 明天改到二楼集合 | 群1 | @全体 |
 
 同一条报名通知在两个群出现，只显示一次。如果有人改了截止时间再发，新版本会单独保留。
+
+## 让 Agent 帮你安装
+
+把下面这段话复制给能在你电脑上运行命令的 AI 编程助手。即使它不会自动读取 [AGENTS.md](AGENTS.md)，也能按链接找到步骤。
+
+```text
+请在本机安装并接入 https://github.com/jiangquiyue-byte/group-sentry 。
+先阅读仓库根目录的 AGENTS.md，按它完成离线演示和本机自检。
+优先复用已有 OneBot v11 协议端，需要登录时打开本机扫码界面，等我用手机 QQ 确认。
+只接入我指定的群。不要索取二维码、密码或令牌，不要覆盖现有配置。
+按当前宿主的格式注册只读 MCP，无法注册时使用本地命令行查询。
+实际检查数据源、采集状态和本期通知数量，告诉我哪些步骤已验证，哪些还需我操作。
+```
+
+**扫码由你在手机上完成。** 如果没有协议端，可以先体验演示。仅支持远程调用的聊天客户端无法直接访问电脑上的 QQ 和数据库。
 
 ## 快速开始
 
@@ -52,7 +67,7 @@ npm run dry-run
 npm run --silent mcp:config -- --demo
 ```
 
-把输出中的 `group-sentry` 条目合并到客户端的 `mcpServers`。如果客户端使用其他格式，选择 **stdio** 传输，照填 `command` 和 `args`。连接后，可以直接问 Agent 群里有哪些新通知。
+把输出中的 `group-sentry` 条目合并到客户端的 `mcpServers`。需要 TOML、`servers` 或显式 `stdio` 时，参照[宿主配置表](AGENTS.md#5-接入宿主)。没有 MCP 入口时，可用 `npm run --silent mcp:query -- latest --demo` 体验命令行查询。
 
 | 你可以问 | Agent 调用的只读工具 |
 | :--- | :--- |

@@ -16,6 +16,8 @@
     "watch": "node dist/cli/index.js watch",
     "mcp": "node dist/mcp/index.js",
     "mcp:config": "node dist/mcp/config.js",
+    "mcp:check": "node dist/mcp/check.js check",
+    "mcp:query": "node dist/mcp/check.js query",
     "test": "npm run build && node --test test/*.test.mjs",
     "dry-run": "node dist/cli/index.js dry-run",
     "collect": "node dist/cli/index.js collect",

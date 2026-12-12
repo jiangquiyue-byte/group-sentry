@@ -47,6 +47,9 @@
 | --- | --- |
 | `npm start` | 只校验配置，不联网，不建库 |
 | `npm run collect` | 接收白名单群消息，正向断线后指数退避重连，反向等待协议端重连 |
+| `npm run --silent mcp:config` | [按宿主格式生成配置](../AGENTS.md#5-接入宿主)，不写入宿主设置 |
+| `npm run --silent mcp:check` | 调用两个本地 MCP 工具，仅显示数据源、采集状态、过滤开关、窗口与数量。加 `-- --demo` 检查演示 |
+| `npm run --silent mcp:query -- current` | 读取本期脱敏候选，最多 50 项。上一期改用 `latest`，末尾可加 `--demo` 或配置文件路径 |
 | `npm run doctor` | 只读检查心跳和最近事件，单独提示协议端报告的离线状态。收到事件不代表 QQ 一定在线 |
 | `npm run alerts` | 独立检查本地采集状态。Windows 桌面弹窗，其他系统输出终端提示 |
 | `npm run digest` | 打印上一期候选。加 `-- --json` 输出结构化数据 |
@@ -54,7 +57,7 @@
 | `npm run --silent dry-run -- --json` | 不使用真实数据库的 JSON 示例 |
 | `npm test` | 编译并运行测试，包括 MCP 子进程、模拟 OneBot 和投递接口 |
 
-不支持 MCP 的 Agent 也可调用 `npm run --silent digest -- --json` 读取候选。只解析标准输出。默认不进行外部投递。
+不支持 MCP 的本地 Agent 请优先用 `mcp:query`，它遵循 MCP 的过滤开关和强制脱敏规则。只解析标准输出，`hasMore: true` 表示尚有未返回的候选。终端 `digest` 的脱敏由本机配置控制。默认不进行外部投递。
 
 ## 离线和扫码提醒
 
