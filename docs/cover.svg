@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
+  <title id="title">GroupSentry · 群哨兵</title>
+  <desc id="desc">面向 Agent 的只读群通知工具。雷达从多条群消息中找出通知。</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".35">
+      <stop stop-color="#0a1429"/><stop offset=".6" stop-color="#10243d"/><stop offset="1" stop-color="#0d3744"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="1" x2=".5" y2="0">
+      <stop stop-color="#60ffcf" stop-opacity=".65"/><stop offset="1" stop-color="#60ffcf" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="4" cy="4" r="1.3" fill="#99deda" opacity=".17"/>
+    </pattern>
+    <clipPath id="edge"><rect width="1200" height="320" rx="24"/></clipPath>
+    <g id="message" stroke="#93b8db" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+      <path fill="#173952" d="M-20-20 H20 Q28-20 28-12 V10 Q28 18 20 18 H-4 L-16 27 V18 H-20 Q-28 18-28 10 V-12 Q-28-20-20-20Z"/>
+      <path d="M-15-6H14 M-15 4H4"/>
+    </g>
+  </defs>
+  <g clip-path="url(#edge)">
+    <rect width="1200" height="320" fill="url(#bg)"/>
+    <rect x="610" width="590" height="320" fill="url(#dots)"/>
+    <g transform="translate(924 160)">
+      <g stroke="#77dbcd" stroke-opacity=".25" fill="none" stroke-width="1.4">
+        <circle r="71"/><circle r="130"/><circle r="191"/><circle r="247" stroke-dasharray="4 9"/>
+        <path d="M-270 0H300 M0-160V160 M-160-160L160 160M160-160L-160 160" stroke-opacity=".13"/>
+      </g>
+      <path d="M0 0L69-226A236 236 0 0 1 222-80Z" fill="url(#beam)"/>
+      <path d="M0 0L222-80" stroke="#65f1cb" stroke-width="2"/>
+      <use href="#message" transform="translate(-166 -92) rotate(-9)" opacity=".75"/>
+      <use href="#message" transform="translate(-115 61) rotate(6)" opacity=".9"/>
+      <use href="#message" transform="translate(171 85) rotate(-6)" opacity=".7"/>
+      <g fill="#72f6d3">
+        <circle cx="-218" cy="115" r="4"/><circle cx="-76" cy="-105" r="4"/><circle cx="56" cy="117" r="4"/>
+        <circle cx="122" cy="-44" r="18" opacity=".18"/><circle cx="122" cy="-44" r="7"/>
+      </g>
+      <circle r="57" fill="#61f2c8" opacity=".12"/>
+      <path d="M-30-33H30 Q43-33 43-20V14 Q43 27 30 27H-4L-24 42V27H-30Q-43 27-43 14V-20Q-43-33-30-33" fill="#76f4cf"/>
+      <path d="M-17-3L-5 9 17-14" fill="none" stroke="#0b3040" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g font-family="Segoe UI,Arial,Helvetica,sans-serif">
+      <g fill="#78ebce">
+        <path d="M72 77H82L89 61 97 87 104 72H118" fill="none" stroke="#78ebce" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.5"/>
+        <text x="136" y="81" font-size="19" font-weight="600" letter-spacing="3">LOCAL-FIRST  /  MCP SERVER</text>
+      </g>
+      <text x="66" y="185" font-size="96" font-weight="700" letter-spacing="-2" fill="#f5f9ff">Group<tspan fill="#78f2cf">Sentry</tspan></text>
+      <text x="72" y="251" font-size="30" font-family="Segoe UI,Microsoft YaHei,PingFang SC,Noto Sans CJK SC,sans-serif" fill="#ccdeef">群哨兵  ·  面向 Agent 的只读群通知工具</text>
+    </g>
+  </g>
+</svg>
