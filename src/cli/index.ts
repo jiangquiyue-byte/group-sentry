@@ -9,16 +9,23 @@ function summary(config: Config): string {
     `OneBot ${adapter.mode === 'forward' ? '正向' : '反向'} WebSocket，白名单 ${adapter.groups.length} 个群`,
     `SQLite 保留 ${store.retentionDays} 天，过滤${state(filter.enabled)}，关键词 ${filter.keywordGroups.length} 组`,
     `脱敏${state(digest.redact)}，LLM ${state(digest.llm.enabled)}，分发渠道 ${channels.join('、') || '无'}`,
-    `定时计划 ${scheduler.cron.length} 条，实时推送${state(scheduler.realtime)}`
+    `定时计划 ${scheduler.cron.length} 条，实时推送${state(scheduler.realtime)}`,
+    ...(digest.llm.enabled ? ['提示 · digest 和 watch 会尝试向模型发送脱敏候选，可用 --local 禁用。'] : [])
   ].join('\n');
 }
 
 async function main(args: string[]) {
+  const json = args.includes('--json');
+  if (json) args.splice(args.indexOf('--json'), 1);
+  const local = args.includes('--local');
+  if (local) args.splice(args.indexOf('--local'), 1);
   const commands = ['check', 'dry-run', 'collect', 'doctor', 'digest', 'watch', 'init'];
-  const command = commands.includes(args[0] ?? '') ? args.shift() : 'check';
-  const help = '用法  npm start -- [' + commands.join('|') + '] [配置文件路径]';
+  const command = commands.includes(args[0] ?? '') ? args.shift()! : 'check';
+  const help = '用法  npm start -- [' + commands.join('|') + '] [配置文件路径] [--json] [--local]';
   if (args[0] === '--help' || args[0] === '-h') return console.log(help);
-  if (args.length > 1 || args[0]?.startsWith('-') || (['dry-run', 'init'].includes(command!) && args.length)) {
+  if ((json && !['digest', 'watch', 'dry-run'].includes(command)) ||
+      (local && !['digest', 'watch'].includes(command)) ||
+      args.length > 1 || args[0]?.startsWith('-') || (['dry-run', 'init'].includes(command) && args.length)) {
     throw new ConfigError(help);
   }
   if (command === 'init') {
@@ -32,9 +39,10 @@ async function main(args: string[]) {
   }
   if (command === 'dry-run') {
     const { demo } = await import('./demo.js');
-    return console.log(await demo());
+    return console.log(await demo(json));
   }
   const config = await loadConfig(args[0]);
+  if (local) config.digest.llm.enabled = false;
   if (command === 'check') return console.log(summary(config));
   const { Store } = await import('../store/index.js');
   const readOnly = command !== 'collect';
@@ -52,19 +60,30 @@ async function main(args: string[]) {
       if (health !== '近期收到事件') process.exitCode = 1;
     } else if (command === 'digest' || command === 'watch') {
       const { report } = await import('../digest/index.js');
-      if (command === 'digest') return console.log(report(config, store));
+      if (command === 'digest') return console.log(await report(config, store, new Date(), json));
       const { scheduleReports } = await import('../scheduler/window.js');
-      const tick = scheduleReports(config.scheduler, end => console.log(report(config, store, end)));
-      console.log('等待下一个定时时刻，仅在本终端输出。按 Ctrl+C 停止。');
-      await new Promise<void>((resolve, reject) => {
-        const timer = setInterval(() => {
-          try { tick(); }
-          catch (error) { clearInterval(timer); reject(error); }
-        }, 5000);
-        const stop = () => { clearInterval(timer); resolve(); };
-        process.once('SIGINT', stop);
-        process.once('SIGTERM', stop);
+      const { setTimeout: pause } = await import('node:timers/promises');
+      const controller = new AbortController();
+      const { signal } = controller;
+      const stop = () => controller.abort();
+      const tick = scheduleReports(config.scheduler, async end => {
+        const text = await report(config, store, end, json, signal);
+        if (!signal.aborted) console.log(text);
       });
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      console.error('等待下一个定时时刻，按 Ctrl+C 停止。');
+      try {
+        while (!signal.aborted) {
+          await pause(5000, undefined, { signal });
+          await tick();
+        }
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        process.off('SIGINT', stop);
+        process.off('SIGTERM', stop);
+      }
     } else {
       const { collect } = await import('../collector.js');
       let finish!: () => void;

@@ -117,7 +117,7 @@ test('心跳与连接事件分开检查，只读巡检不执行写入', t => {
   assert.throws(() => reader.prune(now));
 });
 
-test('跨日早报、晚报使用相邻半开区间，整点消息只入下一期', t => {
+test('跨日早报、晚报使用相邻半开区间，整点消息只入下一期', async t => {
   const db = new Store(':memory:');
   t.after(() => db.close());
   const morning = lastWindow(config.scheduler, new Date('2026-01-02T11:50:00+08:00'));
@@ -128,7 +128,7 @@ test('跨日早报、晚报使用相邻半开区间，整点消息只入下一�
   for (const time of [morning.start, morning.end, evening.end]) db.insert(msg({message_id: time, time}));
   assert.deepEqual(db.window(morning.start, morning.end).map(m => m.time), [morning.start]);
   assert.deepEqual(db.window(evening.start, evening.end).map(m => m.time), [morning.end]);
-  assert.match(report(config, db, date), /命中 1 条/);
+  assert.match(await report(config, db, date), /命中 1 条/);
   assert.equal(lastWindow({...config.scheduler, timezone:'UTC'}, date).end, now);
 });
 

@@ -12,7 +12,7 @@ export function lastWindow(schedule: Config['scheduler'], now = new Date()) {
   return { start: previous(end) / 1000, end: end / 1000 };
 }
 
-export function scheduleReports(schedule: Config['scheduler'], emit: (end: Date) => void,
+export function scheduleReports(schedule: Config['scheduler'], emit: (end: Date) => void | Promise<void>,
   started = new Date()) {
   function next(after: Date) {
     return Math.min(...schedule.cron.map(expression => CronExpressionParser.parse(expression, {
@@ -24,7 +24,7 @@ export function scheduleReports(schedule: Config['scheduler'], emit: (end: Date)
     if (now.getTime() < due) return;
     // 从睡眠恢复时只打印最近一期，避免长时间离线后一口气输出过期内容。
     const { end } = lastWindow(schedule, now);
-    emit(new Date(end * 1000));
     due = next(now);
+    return emit(new Date(end * 1000));
   };
 }
