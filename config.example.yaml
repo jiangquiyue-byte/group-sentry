@@ -1,0 +1,53 @@
+# npm start 只检查配置。只有 collect 会连接 OneBot 并将白名单群消息写入独立本地库。
+# 复制为 config.yaml 后修改。所有以 Env 结尾的字段只填环境变量名。
+adapter:
+  mode: forward                  # forward 主动连接，reverse 等待协议端连接
+  url: "ws://127.0.0.1:3001"     # 正向远程用 wss，反向仅支持带端口的本机 ws 地址
+  # tokenEnv: ONEBOT_TOKEN       # 可选，协议端访问令牌的环境变量名
+  groups: ["1", "2"]             # 虚构占位 ID，必须用引号，白名单不能为空
+
+store:
+  path: "./data/messages.db"     # 本机 SQLite 文件位置
+  retentionDays: 30              # 原始消息保留天数，正整数
+
+filter:
+  enabled: true                  # 内容过滤开关，群和发送者名单独立生效
+  keywordGroups:                 # 每组任意关键词命中即可
+    - name: "比赛与活动"          # 组名
+      words: ["报名", "比赛", "奖金"]  # 匹配词列表
+    - name: "班级通知"
+      words: ["截止", "提交", "学分"]
+  exclude: ["广告", "代报名"]     # 命中即排除
+  patterns: []                   # 正则表达式列表，建议使用 YAML 单引号
+  allowSenders: []               # 发送者白名单，空列表表示不限
+  denySenders: []                # 发送者黑名单，不能和白名单重叠
+  mentionAll: true               # 将 @全体 作为命中条件
+
+digest:
+  redact: true                   # 仅对输出做基础掩码，原始文本在本地明文保存
+  llm:
+    enabled: false               # 模型精筛预留配置，目前仅校验
+    # baseURL: "https://example.invalid/v1"  # OpenAI 兼容接口地址
+    # model: "example-model"                 # 模型标识
+    # apiKeyEnv: GROUP_SENTRY_LLM_KEY        # 密钥的环境变量名
+
+sink:                            # 分发预留配置，目前仅校验，不外发
+  notion:
+    enabled: false               # 是否追加摘要到 Notion
+    # tokenEnv: NOTION_TOKEN     # 访问令牌的环境变量名
+    # pageId: "example-page"     # 目标页面 ID
+  github:
+    enabled: false               # 是否写入 GitHub 仓库
+    # tokenEnv: GITHUB_TOKEN     # 访问令牌的环境变量名
+    # repository: "example/inbox"  # 目标仓库 owner/repo
+    # path: "digests/"           # 仓库内的摘要目录
+  webhook:
+    enabled: false               # 是否向 Webhook 分发摘要
+    # urlEnv: GROUP_SENTRY_WEBHOOK_URL  # 完整地址的环境变量名
+
+scheduler:
+  timezone: "Asia/Shanghai"      # 定时任务使用的时区
+  cron:                          # 五段式 cron，按当地时间每日两次
+    - "50 11 * * *"              # 11:50
+    - "50 19 * * *"              # 19:50
+  realtime: false                # 实时外发预留配置，目前仅校验
